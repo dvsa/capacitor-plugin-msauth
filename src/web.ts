@@ -16,6 +16,7 @@ interface WebLoginOptions extends WebBaseOptions {
 	scopes: string[];
 	forceRefresh?: boolean;
 	redirectUri?: string;
+	silentRedirectUri?: string;
 }
 
 type WebLogoutOptions = WebBaseOptions;
@@ -41,9 +42,12 @@ export class MsAuth extends WebPlugin implements MsAuthPlugin {
 				};
 			}
 
-			return await this.acquireTokenSilently(context, options.scopes, options.forceRefresh).catch(() =>
-				this.acquireTokenInteractively(context, options.scopes, options.redirectUri, options.domainHint)
-			);
+			return await this.acquireTokenSilently(
+				context,
+				options.scopes,
+				options.forceRefresh,
+				options.silentRedirectUri
+			).catch(() => this.acquireTokenInteractively(context, options.scopes, options.redirectUri, options.domainHint));
 		} catch (error) {
 			console.error('MSAL: Error occurred while logging in', error);
 
@@ -110,19 +114,41 @@ export class MsAuth extends WebPlugin implements MsAuthPlugin {
 		return new Promise<AuthResult>(() => undefined);
 	}
 
+	/**
+	 * Acquire tokens without user interaction.
+	 *
+	 * Without `silentRedirectUri`, only the cached access token and refresh token are used.
+	 * With `silentRedirectUri`, MSAL may also renew in a hidden iframe using the Entra session, which
+	 * keeps users signed in past the fixed 24-hour SPA refresh token lifetime. Since MSAL v5 the iframe
+	 * response is relayed by a redirect bridge page, so the URI must point to a same-origin page that
+	 * calls `broadcastResponseToMainFrame()` and must be registered on the app registration.
+	 */
 	private async acquireTokenSilently(
 		context: IPublicClientApplication,
 		scopes: string[],
-		forceRefresh?: boolean
+		forceRefresh?: boolean,
+		silentRedirectUri?: string
 	): Promise<AuthResult> {
 		const { accessToken, idToken } = await context.acquireTokenSilent({
 			scopes,
 			account: context.getAllAccounts()[0],
-			// Never fall back to hidden-iframe renewal: since MSAL v5 it needs a redirect bridge page in the host app.
-			// If the refresh token can't be used, this fails fast and login() falls back to the redirect flow.
-			cacheLookupPolicy: forceRefresh ? CacheLookupPolicy.RefreshToken : CacheLookupPolicy.AccessTokenAndRefreshToken,
+			cacheLookupPolicy: this.getCacheLookupPolicy(forceRefresh, !!silentRedirectUri),
+			redirectUri: silentRedirectUri,
 		});
 
 		return { accessToken, idToken, scopes };
+	}
+
+	/**
+	 * Select the silent token sources MSAL may use.
+	 * Hidden-iframe renewal is only allowed when a redirect bridge page has been configured; otherwise
+	 * a refresh token failure fails fast and login() falls back to the redirect flow.
+	 */
+	private getCacheLookupPolicy(forceRefresh: boolean | undefined, allowIframeRenewal: boolean): CacheLookupPolicy {
+		if (allowIframeRenewal) {
+			return forceRefresh ? CacheLookupPolicy.RefreshTokenAndNetwork : CacheLookupPolicy.Default;
+		}
+
+		return forceRefresh ? CacheLookupPolicy.RefreshToken : CacheLookupPolicy.AccessTokenAndRefreshToken;
 	}
 }

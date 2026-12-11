@@ -6,7 +6,7 @@
 
 ## Architecture and data flow
 - Public API is defined in `src/definitions.ts` (`login`, `logout`, `logoutAll`) and registered in `src/index.ts`.
-- Web path (`src/web.ts`): `handleRedirectPromise()` -> silent token attempt -> interactive redirect fallback (`acquireTokenRedirect`).
+- Web path (`src/web.ts`): `handleRedirectPromise()` -> silent token attempt (hidden-iframe renewal only when `silentRedirectUri` points to a redirect bridge page) -> interactive redirect fallback (`acquireTokenRedirect`).
 - Android path (`android/src/main/java/nl/recognize/msauthplugin/MsAuthPlugin.java`): build runtime MSAL JSON config -> create `ISingleAccountPublicClientApplication` -> silent-first token flow -> interactive fallback.
 - iOS path (`ios/Sources/DvsaCapacitorPluginMsauth/Plugin.swift`): create `MSALPublicClientApplication` -> resolve current account (multi-account aware) -> silent-first -> interactive fallback.
 - `logoutAll` delegates to `logout` on web/Android, but signs out each account on iOS.
