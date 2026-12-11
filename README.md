@@ -101,6 +101,7 @@ const result = await MsAuthPlugin.login({
     authorityType: '<AAD/B2C/CIAM>',
     authorityUrl: '<To sign the user into a specific CIAM tenant, configure with a specific authority. For example: https://xxx.ciamlogin.com/dddd5555-eeee-6666-ffff-00001111aaaa>', 
     redirectUri: '<Optional web-only redirect URI used for interactive login (acquireTokenRedirect)>',
+    silentRedirectUri: '<Optional web-only redirect bridge URI used for silent renewal in a hidden iframe>',
     forceRefresh: '<Optional boolean, forces a fresh token instead of using cached token. Defaults to false>',
 });
 
@@ -110,6 +111,26 @@ const accessToken = result.accessToken;
 `redirectUri` is supported in the web implementation for interactive login (`acquireTokenRedirect`) and is ignored on Android and iOS.
 
 On web, interactive login is redirect-based: the first `login()` call may redirect the browser and will not return tokens until the app loads again and `login()` is called to process the redirect result.
+
+#### Web silent renewal (`silentRedirectUri`)
+Microsoft Entra ID issues single-page app refresh tokens with a fixed 24-hour lifetime. Without `silentRedirectUri`, the web implementation sends users through interactive login every time that token expires.
+
+When `silentRedirectUri` is set, MSAL can renew tokens in a hidden iframe using the user's existing Entra session (`prompt=none`). Interactive login is only used if that also fails, for example when the session has ended or the browser blocks the request.
+
+Since MSAL Browser v5, the hidden iframe returns its response through a redirect bridge page. To enable silent renewal:
+
+1. Add a page to your app, served from the same origin, that only calls `broadcastResponseToMainFrame()`:
+   ```typescript
+   import { broadcastResponseToMainFrame } from '@azure/msal-browser/redirect-bridge';
+
+   broadcastResponseToMainFrame().catch((error) => console.error(error));
+   ```
+   Bundle it with your app (do not load it from a CDN). Serve it with `Cache-Control: no-store` and without a `Cross-Origin-Opener-Policy` header. Add `@azure/msal-browser` as a direct dependency with the same version range as this plugin, so the bridge and the plugin use the same MSAL version.
+2. Register the page's full URL (for example `https://app.example.com/redirect.html`) as a **Single-page application** redirect URI on the app registration. It must match exactly, including the path.
+3. Pass that URL as `silentRedirectUri` to `login()`.
+
+Do not point `silentRedirectUri` at a normal application route: the iframe would load the whole app and cannot relay the response. See Microsoft's [redirect bridge guide](https://github.com/AzureAD/microsoft-authentication-library-for-js/blob/dev/lib/msal-browser/docs/redirect-bridge.md) for framework-specific setup.
+
 ### Logout
 ```typescript
 import {Plugins} from '@capacitor/core';
@@ -140,6 +161,7 @@ This is a derivative work based on the original [capacitor-plugin-msauth](https:
 ### Key Modifications in This Fork
 - Added `forceRefresh` support to `login` options, passed through to MSAL `acquireTokenSilent`
 - Added optional `redirectUri` support to `login` options for web interactive sign-in (`acquireTokenRedirect`) only
+- Added optional `silentRedirectUri` support to `login` options for web silent renewal via a redirect bridge page
 
 ### License Terms
 This library is free software; you can redistribute it and/or modify it under the terms of the GNU Lesser General Public License as published by the Free Software Foundation; either version 3 of the License, or (at your option) any later version.
